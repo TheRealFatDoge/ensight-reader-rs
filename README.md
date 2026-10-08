@@ -57,7 +57,7 @@ ensight-reader-rs = { git = "https://github.com/therealfatdoge/ensight-reader-rs
 
 ```toml
 [dependencies]
-ensight-reader-rs = { git = "https://github.com/therealfatdoge/ensight-reader-rs.git", tag = "v0.1.2" }
+ensight-reader-rs = { git = "https://github.com/therealfatdoge/ensight-reader-rs.git", tag = "v0.2.0" }
 ```
 
 ## Example
@@ -122,6 +122,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    Ok(())
+}
+```
+
+## Repeated Reads
+
+Geometry metadata is shared across a case's variables through `Arc`. The reader
+caches the most recently resolved geometry path, so static geometry is parsed
+once. Dynamic geometry replaces that cached entry when its filename changes.
+Files are assumed immutable while cached; after replacing geometry in place,
+call `case.geometry_model.clear_cache()?` before requesting another file.
+
+Use `case.get_geometry_model_shared(timestep)` to access metadata without a deep
+clone. The existing `get_geometry_model` method still returns an owned geometry.
+`EnsightVariableFile::geometry_file` now holds `Arc<EnsightGeometryFile>`; field
+access and read methods work through dereferencing. Construct geometry file sets
+with `EnsightGeometryFileSet::new` rather than a struct literal.
+
+Numeric arrays use bulk little-endian reads. For repeated part reads, reuse a
+buffer; values retain the component-major layout (all X, then all Y, then all Z
+for vectors):
+
+```rust
+use ensight_reader_rs::read_case;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let case = read_case("run_12n.case")?;
+    let variable = case.get_variable("U", 0)?;
+    let mut file = variable.open()?;
+    let mut data = Vec::new();
+
+    for part in variable.geometry_file.iter_parts() {
+        if let Some((rows, cols)) = variable.read_node_data_into(&mut file, part.part_id, &mut data)? {
+            println!("Part {}: {rows} nodes, {cols} components", part.part_id);
+        }
+    }
     Ok(())
 }
 ```
